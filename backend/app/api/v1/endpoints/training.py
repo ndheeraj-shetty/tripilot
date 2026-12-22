@@ -167,7 +167,10 @@ async def list_training_sessions(
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
 ):
+    from sqlalchemy import desc, select
+    from app.domain.models.models import Metric
     from app.repositories.project_repo import ProjectRepository
+
     repo = SessionRepository(db)
     proj_repo = ProjectRepository(db)
     sessions = await repo.list_sessions(project_id=project_id, limit=limit)
@@ -177,18 +180,66 @@ async def list_training_sessions(
         if s.project_id not in projects_cache:
             projects_cache[s.project_id] = await proj_repo.get_by_id(s.project_id)
         proj = projects_cache[s.project_id]
+
+        # Fetch latest metric for summary
+        latest_metric_res = await db.execute(
+            select(Metric)
+            .where(Metric.session_id == s.id)
+            .order_by(desc(Metric.epoch), desc(Metric.id))
+            .limit(1)
+        )
+        latest_m = latest_metric_res.scalars().first()
+
+        # Fetch latest evaluation metric if latest row only had train loss
+        eval_name = latest_m.eval_metric_name if latest_m else None
+        eval_val = (
+            latest_m.eval_metric_value
+            if latest_m and latest_m.eval_metric_value is not None
+            else (latest_m.accuracy if latest_m else None)
+        )
+        if eval_val is None:
+            eval_res = await db.execute(
+                select(Metric)
+                .where(
+                    Metric.session_id == s.id,
+                    (Metric.eval_metric_value.isnot(None)) | (Metric.accuracy.isnot(None)),
+                )
+                .order_by(desc(Metric.epoch), desc(Metric.id))
+                .limit(1)
+            )
+            eval_m = eval_res.scalars().first()
+            if eval_m:
+                eval_name = eval_m.eval_metric_name
+                eval_val = eval_m.eval_metric_value if eval_m.eval_metric_value is not None else eval_m.accuracy
+
+        duration_sec = None
+        if s.start_time and s.end_time:
+            st = s.start_time
+            et = s.end_time
+            if st.tzinfo is None and et.tzinfo is not None:
+                st = st.replace(tzinfo=et.tzinfo)
+            elif et.tzinfo is None and st.tzinfo is not None:
+                et = et.replace(tzinfo=st.tzinfo)
+            duration_sec = max(0, int((et - st).total_seconds()))
+
         items.append({
             "id": str(s.id),
             "project_id": str(s.project_id),
             "project_name": proj.name if proj else "Unknown Project",
             "framework": proj.framework if proj else "Unknown",
             "model_name": proj.model_name if proj else "Unknown",
+            "dataset_path": proj.dataset_path if proj else "N/A",
             "session_name": s.session_name,
             "status": s.status,
             "exit_code": s.exit_code,
             "start_time": s.start_time.isoformat() if s.start_time else None,
             "end_time": s.end_time.isoformat() if s.end_time else None,
             "created_at": s.created_at.isoformat() if s.created_at else None,
+            "duration_sec": duration_sec,
+            "final_loss": latest_m.loss if latest_m else None,
+            "final_val_loss": latest_m.val_loss if latest_m else None,
+            "eval_metric_name": eval_name,
+            "eval_metric_value": eval_val,
         })
     return {"sessions": items}
 
