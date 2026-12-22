@@ -147,11 +147,15 @@ class TrainingManager:
                 # Parse metrics
                 parsed = adapter.parse_stdout_line(line)
                 if parsed:
-                    active_run.metrics_history.append(parsed.model_dump())
+                    metric_payload = parsed.model_dump()
+                    metric_payload["training_run_id"] = session_id_str
+                    metric_payload["project_id"] = str(project_id)
+                    metric_payload["timestamp"] = datetime.now(timezone.utc).isoformat()
+                    active_run.metrics_history.append(metric_payload)
                     try:
                         async with AsyncSessionLocal() as metric_db:
                             m_repo = SessionRepository(metric_db)
-                            await m_repo.add_metric(session_obj.id, parsed)
+                            await m_repo.add_metric(session_obj.id, MetricData(**parsed.model_dump()))
                     except Exception as e:
                         logger.error(f"Error persisting metric to DB: {e}")
 
@@ -159,7 +163,8 @@ class TrainingManager:
                     await ws_manager.broadcast_to_session(session_id_str, {
                         "type": "METRIC_UPDATE",
                         "session_id": session_id_str,
-                        "metric": parsed.model_dump()
+                        "project_id": str(project_id),
+                        "metric": metric_payload
                     })
 
             async def on_stderr(line: str):

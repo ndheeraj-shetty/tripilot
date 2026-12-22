@@ -25,6 +25,17 @@ async def lifespan(app: FastAPI):
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # Ensure new columns exist on existing SQLite databases
+            if conn.dialect.name == "sqlite":
+                from sqlalchemy import text
+                cols_res = await conn.execute(text("PRAGMA table_info(metrics)"))
+                existing_cols = {row[1] for row in cols_res.fetchall()}
+                if "eval_metric_name" not in existing_cols:
+                    await conn.execute(text("ALTER TABLE metrics ADD COLUMN eval_metric_name VARCHAR(50)"))
+                if "eval_metric_value" not in existing_cols:
+                    await conn.execute(text("ALTER TABLE metrics ADD COLUMN eval_metric_value FLOAT"))
+                if "extra_metrics" not in existing_cols:
+                    await conn.execute(text("ALTER TABLE metrics ADD COLUMN extra_metrics JSON"))
         logger.info("Database Tables Verified & Synchronized.")
     except Exception as e:
         logger.warning(f"PostgreSQL connection error ({e}). Initializing SQLite fallback database...")

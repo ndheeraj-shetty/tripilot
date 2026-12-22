@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { TrainingControlPanel } from '../components/training/TrainingControlPanel';
 import { TrainingProcessCard } from '../components/training/TrainingProcessCard';
 import { GPULifecycleCard } from '../components/training/GPULifecycleCard';
@@ -9,6 +10,7 @@ import { CostSavingsCard } from '../components/training/CostSavingsCard';
 import { ConsoleWindow } from '../components/training/ConsoleWindow';
 import { LiveCharts } from '../components/training/LiveCharts';
 import { useLiveTraining } from '../hooks/useLiveTraining';
+import { trainingApi } from '../services/trainingApi';
 import { useProjects } from '../hooks/useProjects';
 import { useToast } from '../components/common/Toast';
 import { CpuChipIcon, BoltIcon, FireIcon, ServerIcon, SignalIcon, FolderIcon } from '@heroicons/react/24/outline';
@@ -29,6 +31,10 @@ export const TrainingPage: React.FC = () => {
     pid,
     telemetry,
     metrics,
+    isLoadingMetrics,
+    metricsError,
+    sessionFramework,
+    selectSession,
     logs,
     isConnected,
     isStarting,
@@ -64,6 +70,14 @@ export const TrainingPage: React.FC = () => {
     restartTraining,
   } = useLiveTraining();
 
+  const { data: sessionsData, refetch: refetchSessions } = useQuery({
+    queryKey: ['training-sessions'],
+    queryFn: () => trainingApi.listSessions(undefined, 30),
+    refetchInterval: 10000,
+  });
+  const trainingSessions: Array<{ id: string; session_name: string; project_name: string; framework: string; status: string }> =
+    sessionsData?.sessions || [];
+
   const latestMetric = metrics.length > 0 ? metrics[metrics.length - 1] : undefined;
 
   const handleCancelShutdown = async () => {
@@ -84,6 +98,7 @@ export const TrainingPage: React.FC = () => {
 
     try {
       await startTraining({ project_id: projId });
+      refetchSessions();
       showToast('Training Started', 'AI Training subprocess spawned successfully.', 'success');
     } catch (err: any) {
       showToast('Start Failed', err.message || 'Failed to start training', 'error');
@@ -134,7 +149,7 @@ export const TrainingPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <select
             value={selectedProjectId}
             onChange={(e) => setSelectedProjectId(e.target.value)}
@@ -146,6 +161,23 @@ export const TrainingPage: React.FC = () => {
               projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.framework})
+                </option>
+              ))
+            )}
+          </select>
+
+          <select
+            value={activeSessionId || ''}
+            onChange={(e) => selectSession(e.target.value)}
+            className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 font-medium max-w-[230px]"
+            title="Select training run to inspect"
+          >
+            {trainingSessions.length === 0 ? (
+              <option value="">-- No Training Runs --</option>
+            ) : (
+              trainingSessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.session_name} ({s.status})
                 </option>
               ))
             )}
@@ -311,7 +343,15 @@ export const TrainingPage: React.FC = () => {
       </div>
 
       {/* Real-Time Metrics Chart */}
-      <LiveCharts metrics={metrics} telemetry={telemetry} />
+      <LiveCharts
+        metrics={metrics}
+        telemetry={telemetry}
+        status={status}
+        isLoading={isLoadingMetrics}
+        error={metricsError}
+        framework={sessionFramework}
+        activeSessionId={activeSessionId}
+      />
 
       {/* Live Terminal Log Streamer */}
       <ConsoleWindow logs={logs} onClear={clearLogs} />

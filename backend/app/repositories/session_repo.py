@@ -52,6 +52,9 @@ class SessionRepository:
             loss=metric_data.loss,
             val_loss=metric_data.val_loss,
             accuracy=metric_data.accuracy,
+            eval_metric_name=metric_data.eval_metric_name,
+            eval_metric_value=metric_data.eval_metric_value,
+            extra_metrics=metric_data.extra_metrics or {},
             learning_rate=metric_data.learning_rate,
             step_time_ms=metric_data.step_time_ms
         )
@@ -80,8 +83,18 @@ class SessionRepository:
 
     async def get_session_metrics(self, session_id: UUID, limit: int = 500) -> List[Metric]:
         result = await self.session.execute(
-            select(Metric).where(Metric.session_id == session_id).order_by(Metric.timestamp.asc()).limit(limit)
+            select(Metric)
+            .where(Metric.session_id == session_id)
+            .order_by(Metric.epoch.asc(), Metric.id.asc())
+            .limit(limit)
         )
+        return list(result.scalars().all())
+
+    async def list_sessions(self, project_id: Optional[UUID] = None, limit: int = 50) -> List[TrainingSession]:
+        query = select(TrainingSession).order_by(TrainingSession.created_at.desc()).limit(limit)
+        if project_id:
+            query = query.where(TrainingSession.project_id == project_id)
+        result = await self.session.execute(query)
         return list(result.scalars().all())
 
     async def get_session_telemetry(self, session_id: UUID, limit: int = 500) -> List[SystemTelemetry]:

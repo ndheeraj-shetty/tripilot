@@ -18,27 +18,75 @@ export interface TelemetryState {
 }
 
 export interface MetricState {
+  training_run_id?: string;
+  project_id?: string;
   epoch: number;
   step: number;
-  loss?: number;
-  val_loss?: number;
-  accuracy?: number;
-  learning_rate?: number;
-  total_epochs?: number;
-  current_batch?: number;
-  total_batches?: number;
-  progress_pct?: number;
-  eta_sec?: number;
-  elapsed_sec?: number;
-  stage?: string;
+  loss?: number | null;
+  val_loss?: number | null;
+  accuracy?: number | null;
+  eval_metric_name?: string | null;
+  eval_metric_value?: number | null;
+  extra_metrics?: Record<string, any> | null;
+  learning_rate?: number | null;
+  total_epochs?: number | null;
+  current_batch?: number | null;
+  total_batches?: number | null;
+  progress_pct?: number | null;
+  eta_sec?: number | null;
+  elapsed_sec?: number | null;
+  stage?: string | null;
+  timestamp?: string | null;
+}
+
+const ACTIVE_SESSION_STORAGE_KEY = 'tripilot_active_session_id';
+
+export function mergeEpochMetric(prev: MetricState[], incoming: MetricState): MetricState[] {
+  const epochNum = incoming.epoch ?? 0;
+  if (epochNum <= 0) {
+    return [...prev, incoming];
+  }
+  const idx = prev.findIndex((item) => item.epoch === epochNum);
+  if (idx === -1) {
+    return [...prev, incoming].sort((a, b) => a.epoch - b.epoch);
+  }
+  const existing = prev[idx];
+  const merged: MetricState = {
+    ...existing,
+    step: incoming.step ?? existing.step,
+    loss: incoming.loss !== undefined && incoming.loss !== null ? incoming.loss : existing.loss,
+    val_loss: incoming.val_loss !== undefined && incoming.val_loss !== null ? incoming.val_loss : existing.val_loss,
+    accuracy: incoming.accuracy !== undefined && incoming.accuracy !== null ? incoming.accuracy : existing.accuracy,
+    eval_metric_name: incoming.eval_metric_name ?? existing.eval_metric_name,
+    eval_metric_value:
+      incoming.eval_metric_value !== undefined && incoming.eval_metric_value !== null
+        ? incoming.eval_metric_value
+        : existing.eval_metric_value,
+    extra_metrics:
+      incoming.extra_metrics || existing.extra_metrics
+        ? { ...(existing.extra_metrics || {}), ...(incoming.extra_metrics || {}) }
+        : undefined,
+    learning_rate: incoming.learning_rate ?? existing.learning_rate,
+    total_epochs: incoming.total_epochs ?? existing.total_epochs,
+    timestamp: incoming.timestamp ?? existing.timestamp,
+  };
+  const next = [...prev];
+  next[idx] = merged;
+  return next;
 }
 
 export const useLiveTraining = (initialSessionId?: string) => {
-  const [activeSessionId, setActiveSessionId] = useState<string | undefined>(initialSessionId);
+  const savedSessionId =
+    initialSessionId || (typeof window !== 'undefined' ? window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) || undefined : undefined);
+
+  const [activeSessionId, setActiveSessionId] = useState<string | undefined>(savedSessionId);
   const [status, setStatus] = useState<string>('IDLE');
   const [pid, setPid] = useState<number | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryState | null>(null);
   const [metrics, setMetrics] = useState<MetricState[]>([]);
+  const [isLoadingMetrics, setIsLoadingMetrics] = useState<boolean>(false);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
+  const [sessionFramework, setSessionFramework] = useState<string | undefined>(undefined);
   const [logs, setLogs] = useState<string[]>([]);
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [isStarting, setIsStarting] = useState<boolean>(false);
@@ -91,6 +139,88 @@ export const useLiveTraining = (initialSessionId?: string) => {
     timer = setInterval(fetchSystem, 1000);
     return () => clearInterval(timer);
   }, [gpuState]);
+
+  // Load historical metrics when activeSessionId changes or on page reload
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!activeSessionId) {
+      setMetrics([]);
+      setCurrentEpoch(0);
+      setIsLoadingMetrics(false);
+      setMetricsError(null);
+      // Try restoring latest session from backend if none in localStorage
+      trainingApi
+        .listSessions(undefined, 1)
+        .then((res) => {
+          if (!cancelled && res?.sessions?.length > 0) {
+            setActiveSessionId(res.sessions[0].id);
+          }
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, activeSessionId);
+    }
+
+    setMetrics([]);
+    setCurrentEpoch(0);
+    setIsLoadingMetrics(true);
+    setMetricsError(null);
+
+    trainingApi
+      .getMetrics(activeSessionId, 500)
+      .then((res) => {
+        if (cancelled) return;
+        const rawMetrics: MetricState[] = Array.isArray(res?.metrics) ? res.metrics : [];
+        let aggregated: MetricState[] = [];
+        for (const item of rawMetrics) {
+          aggregated = mergeEpochMetric(aggregated, item);
+        }
+        setMetrics(aggregated);
+        if (aggregated.length > 0) {
+          const last = aggregated[aggregated.length - 1];
+          setCurrentEpoch(last.epoch || 0);
+        }
+        if (res?.session?.status) {
+          setStatus(res.session.status);
+          if (res.session.status === 'COMPLETED' || res.session.status === 'FAILED' || res.session.status === 'CANCELLED') {
+            setGpuState('Released');
+          } else if (res.session.status === 'RUNNING') {
+            setGpuState('Active');
+          }
+        }
+        if (res?.session?.framework) {
+          setSessionFramework(res.session.framework);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setMetricsError(err?.message || 'Failed to load training metrics');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingMetrics(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSessionId]);
+
+  const selectSession = (sessionId: string) => {
+    if (sessionId && sessionId !== activeSessionId) {
+      setLogs([]);
+      setProgressPct(0);
+      setActiveSessionId(sessionId);
+    }
+  };
 
   // Fetch initial shutdown status on session/page load for page refresh synchronization
   useEffect(() => {
@@ -155,12 +285,15 @@ export const useLiveTraining = (initialSessionId?: string) => {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+          if (data.session_id && activeSessionId && data.session_id !== activeSessionId) {
+            return;
+          }
           if (data.type === 'TELEMETRY_UPDATE' && data.telemetry) {
             setTelemetry(data.telemetry);
             if (data.telemetry.gpu_state) setGpuState(data.telemetry.gpu_state);
           } else if (data.type === 'METRIC_UPDATE' && data.metric) {
-            const m = data.metric;
-            setMetrics((prev) => [...prev, m]);
+            const m: MetricState = data.metric;
+            setMetrics((prev) => mergeEpochMetric(prev, m));
             if (m.epoch) setCurrentEpoch(m.epoch);
             if (m.total_epochs) setTotalEpochs(m.total_epochs);
             if (m.current_batch) setCurrentBatch(m.current_batch);
@@ -222,10 +355,17 @@ export const useLiveTraining = (initialSessionId?: string) => {
 
   const startTraining = async (payload: StartTrainingPayload) => {
     setIsStarting(true);
+    setMetrics([]);
+    setLogs([]);
+    setCurrentEpoch(0);
+    setProgressPct(0);
     setGpuState('Active');
     setStage('INITIALIZING');
     try {
       const res = await trainingApi.start(payload);
+      if (typeof window !== 'undefined' && res.session_id) {
+        window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, res.session_id);
+      }
       setActiveSessionId(res.session_id);
       setStatus(res.status || 'RUNNING');
       setPid(res.pid);
@@ -341,6 +481,10 @@ export const useLiveTraining = (initialSessionId?: string) => {
     pid,
     telemetry,
     metrics,
+    isLoadingMetrics,
+    metricsError,
+    sessionFramework,
+    selectSession,
     logs,
     isConnected,
     isStarting,

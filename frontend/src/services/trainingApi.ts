@@ -61,6 +61,13 @@ export const trainingApi = {
     const res = await api.get(`/training/metrics?session_id=${sessionId}&limit=${limit}`);
     return res.data;
   },
+  listSessions: async (projectId?: string, limit = 50) => {
+    const url = projectId
+      ? `/training/sessions?project_id=${projectId}&limit=${limit}`
+      : `/training/sessions?limit=${limit}`;
+    const res = await api.get(url);
+    return res.data;
+  },
   getSystemMetrics: async () => {
     const res = await api.get('/system/metrics');
     return res.data;

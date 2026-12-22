@@ -72,7 +72,7 @@ class TrainingSession(Base):
 class Metric(Base):
     __tablename__ = "metrics"
 
-    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    id = Column(Integer().with_variant(BigInteger, "postgresql"), primary_key=True, autoincrement=True)
     session_id = Column(UUID(as_uuid=True), ForeignKey("training_sessions.id", ondelete="CASCADE"), nullable=False)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
     epoch = Column(Integer, nullable=False)
@@ -80,6 +80,9 @@ class Metric(Base):
     loss = Column(Double, nullable=True)
     val_loss = Column(Double, nullable=True)
     accuracy = Column(Double, nullable=True)
+    eval_metric_name = Column(String(50), nullable=True)
+    eval_metric_value = Column(Double, nullable=True)
+    extra_metrics = Column(JSON, default=dict)
     learning_rate = Column(Double, nullable=True)
     step_time_ms = Column(Double, nullable=True)
 
@@ -89,7 +92,7 @@ class Metric(Base):
 class SystemTelemetry(Base):
     __tablename__ = "system_telemetry"
 
-    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    id = Column(Integer().with_variant(BigInteger, "postgresql"), primary_key=True, autoincrement=True)
     session_id = Column(UUID(as_uuid=True), ForeignKey("training_sessions.id", ondelete="CASCADE"), nullable=False)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
     cpu_utilization_pct = Column(Float, nullable=False)

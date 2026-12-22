@@ -161,11 +161,77 @@ async def get_training_logs(session_id: UUID, limit: int = 500, db: AsyncSession
     logs = [f"[{row[0].upper()}] {row[1]}" for row in result.fetchall()]
     return {"logs": logs}
 
+@router.get("/sessions")
+async def list_training_sessions(
+    project_id: Optional[UUID] = None,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+):
+    from app.repositories.project_repo import ProjectRepository
+    repo = SessionRepository(db)
+    proj_repo = ProjectRepository(db)
+    sessions = await repo.list_sessions(project_id=project_id, limit=limit)
+    projects_cache: Dict[UUID, Any] = {}
+    items = []
+    for s in sessions:
+        if s.project_id not in projects_cache:
+            projects_cache[s.project_id] = await proj_repo.get_by_id(s.project_id)
+        proj = projects_cache[s.project_id]
+        items.append({
+            "id": str(s.id),
+            "project_id": str(s.project_id),
+            "project_name": proj.name if proj else "Unknown Project",
+            "framework": proj.framework if proj else "Unknown",
+            "model_name": proj.model_name if proj else "Unknown",
+            "session_name": s.session_name,
+            "status": s.status,
+            "exit_code": s.exit_code,
+            "start_time": s.start_time.isoformat() if s.start_time else None,
+            "end_time": s.end_time.isoformat() if s.end_time else None,
+            "created_at": s.created_at.isoformat() if s.created_at else None,
+        })
+    return {"sessions": items}
+
 @router.get("/metrics")
 async def get_training_metrics(session_id: UUID, limit: int = 500, db: AsyncSession = Depends(get_db)):
+    from app.repositories.project_repo import ProjectRepository
     repo = SessionRepository(db)
+    sess = await repo.get_by_id(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Training session not found.")
+    proj = await ProjectRepository(db).get_by_id(sess.project_id)
     metrics = await repo.get_session_metrics(session_id, limit=limit)
-    return {"metrics": metrics}
+    serialized = [
+        {
+            "id": m.id,
+            "training_run_id": str(m.session_id),
+            "project_id": str(sess.project_id),
+            "epoch": m.epoch,
+            "step": m.step,
+            "loss": m.loss,
+            "val_loss": m.val_loss,
+            "accuracy": m.accuracy,
+            "eval_metric_name": m.eval_metric_name,
+            "eval_metric_value": m.eval_metric_value,
+            "extra_metrics": m.extra_metrics or {},
+            "learning_rate": m.learning_rate,
+            "step_time_ms": m.step_time_ms,
+            "timestamp": m.timestamp.isoformat() if m.timestamp else None,
+        }
+        for m in metrics
+    ]
+    return {
+        "session": {
+            "id": str(sess.id),
+            "project_id": str(sess.project_id),
+            "project_name": proj.name if proj else "Unknown Project",
+            "framework": proj.framework if proj else "Unknown",
+            "model_name": proj.model_name if proj else "Unknown",
+            "session_name": sess.session_name,
+            "status": sess.status,
+        },
+        "metrics": serialized,
+    }
 
 @router.websocket("/ws/{session_id}")
 async def websocket_session_endpoint(websocket: WebSocket, session_id: str):

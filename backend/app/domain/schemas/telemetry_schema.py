@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict
-from typing import Optional
+from typing import Optional, Dict, Any
 from datetime import datetime
 from uuid import UUID
 
@@ -9,6 +9,9 @@ class MetricData(BaseModel):
     loss: Optional[float] = None
     val_loss: Optional[float] = None
     accuracy: Optional[float] = None
+    eval_metric_name: Optional[str] = None
+    eval_metric_value: Optional[float] = None
+    extra_metrics: Optional[Dict[str, Any]] = None
     learning_rate: Optional[float] = None
     step_time_ms: Optional[float] = None
     total_epochs: Optional[int] = None
