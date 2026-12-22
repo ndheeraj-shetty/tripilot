@@ -20,6 +20,30 @@ export interface Project extends ProjectFormData {
   updated_at: string;
 }
 
+export interface SmtpStatus {
+  configured: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_use_tls: boolean;
+  from_email: string;
+  from_name: string;
+}
+
+export interface EmailNotificationLog {
+  id: string;
+  session_id: string | null;
+  project_id: string | null;
+  recipient_email: string;
+  subject: string;
+  notification_type: string;
+  system_action: string | null;
+  shutdown_delay_sec: number | null;
+  status: string;
+  error_message: string | null;
+  sent_at: string | null;
+  created_at: string | null;
+}
+
 export interface AppSettings {
   theme: string;
   app_env: string;
@@ -28,4 +52,10 @@ export interface AppSettings {
   postgres_server: string;
   postgres_port: string;
   postgres_db: string;
+  email_notifications_enabled: boolean;
+  owner_email: string;
+  auto_shutdown_enabled: boolean;
+  auto_shutdown_action: 'SHUTDOWN' | 'SLEEP' | 'HIBERNATE';
+  auto_shutdown_delay_sec: number;
+  smtp_status?: SmtpStatus;
 }

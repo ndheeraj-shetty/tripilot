@@ -29,6 +29,23 @@ class Settings(BaseSettings):
     DEFAULT_CHECKPOINT_FOLDER: str = "./storage/checkpoints"
     THEME: str = "dark"
 
+    # Email / SMTP Settings (loaded from environment variables)
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USE_TLS: bool = True
+    SMTP_USER: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_FROM_EMAIL: Optional[str] = None
+    SMTP_FROM_NAME: str = "TrainPilot"
+    SMTP_TIMEOUT_SEC: int = 15
+
+    # Default Email & Automation Preferences
+    EMAIL_NOTIFICATIONS_ENABLED: bool = False
+    OWNER_EMAIL: Optional[str] = None
+    AUTO_SHUTDOWN_ENABLED: bool = True
+    AUTO_SHUTDOWN_ACTION: str = "SHUTDOWN"
+    AUTO_SHUTDOWN_DELAY_SEC: int = 30
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

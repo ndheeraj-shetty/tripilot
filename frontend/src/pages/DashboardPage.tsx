@@ -1,4 +1,5 @@
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   CpuChipIcon,
   ServerIcon,
@@ -6,10 +7,20 @@ import {
   BoltIcon,
   FolderIcon,
   PlayIcon,
-  CheckCircleIcon
+  CheckCircleIcon,
+  EnvelopeIcon,
 } from '@heroicons/react/24/outline';
+import { settingsApi } from '../services/settingsApi';
 
 export const DashboardPage: React.FC = () => {
+  const { data: emailStatus } = useQuery({
+    queryKey: ['dashboard-email-notifications'],
+    queryFn: () => settingsApi.getEmailNotificationLogs(5),
+    refetchInterval: 15000,
+  });
+
+  const latestTrainingEmail =
+    emailStatus?.logs?.find((l) => l.notification_type === 'TRAINING_COMPLETED') || emailStatus?.latest || null;
   // Phase 1 Mock Data (No backend telemetry integration in Phase 1)
   const mockStats = {
     cpu: '45%',
@@ -96,6 +107,47 @@ export const DashboardPage: React.FC = () => {
           <p className="text-xl font-bold text-white">{mockStats.recentProjects} Active Projects</p>
           <p className="text-xs text-slate-400">Stored in database project registry.</p>
         </div>
+      </div>
+
+      {/* Email Notification Status */}
+      <div className="glass-panel p-6 rounded-2xl flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/20">
+            <EnvelopeIcon className="w-5 h-5 text-blue-400" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Post-Training Email Notification Status</h2>
+            {latestTrainingEmail ? (
+              <p className="text-xs text-slate-400 mt-0.5">
+                {latestTrainingEmail.status === 'SENT'
+                  ? `Email sent to ${latestTrainingEmail.recipient_email}${
+                      latestTrainingEmail.system_action && latestTrainingEmail.system_action !== 'NONE'
+                        ? ` • Scheduled action: ${latestTrainingEmail.system_action}`
+                        : ''
+                    }`
+                  : latestTrainingEmail.error_message || `Notification status: ${latestTrainingEmail.status}`}
+              </p>
+            ) : (
+              <p className="text-xs text-slate-400 mt-0.5">
+                No post-training email notifications sent yet. Configure in Settings.
+              </p>
+            )}
+          </div>
+        </div>
+
+        {latestTrainingEmail && (
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-bold ${
+              latestTrainingEmail.status === 'SENT'
+                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                : latestTrainingEmail.status === 'FAILED'
+                ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                : 'bg-slate-700 text-slate-300'
+            }`}
+          >
+            {latestTrainingEmail.status}
+          </span>
+        )}
       </div>
     </div>
   );

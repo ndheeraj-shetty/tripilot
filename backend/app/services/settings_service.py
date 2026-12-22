@@ -2,6 +2,9 @@ from typing import Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories.config_repo import ConfigurationRepository
 from app.core.config import settings
+from app.services.email_service import email_service
+
+READ_ONLY_SETTINGS_KEYS = {"smtp_status"}
 
 class SettingsService:
     def __init__(self, db: AsyncSession):
@@ -17,12 +20,20 @@ class SettingsService:
             "default_checkpoint_folder": settings.DEFAULT_CHECKPOINT_FOLDER,
             "postgres_server": settings.POSTGRES_SERVER,
             "postgres_port": settings.POSTGRES_PORT,
-            "postgres_db": settings.POSTGRES_DB
+            "postgres_db": settings.POSTGRES_DB,
+            "email_notifications_enabled": settings.EMAIL_NOTIFICATIONS_ENABLED,
+            "owner_email": settings.OWNER_EMAIL or "",
+            "auto_shutdown_enabled": settings.AUTO_SHUTDOWN_ENABLED,
+            "auto_shutdown_action": settings.AUTO_SHUTDOWN_ACTION,
+            "auto_shutdown_delay_sec": settings.AUTO_SHUTDOWN_DELAY_SEC,
         }
         merged.update(stored_configs)
+        merged["smtp_status"] = email_service.get_smtp_status()
         return merged
 
     async def update_settings(self, new_settings: Dict[str, Any]) -> Dict[str, Any]:
         for key, val in new_settings.items():
+            if key in READ_ONLY_SETTINGS_KEYS:
+                continue
             await self.repo.set_key(key, val)
         return await self.get_settings()

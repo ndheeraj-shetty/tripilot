@@ -6,9 +6,15 @@ import time
 from typing import Dict, Any, Optional, List
 from uuid import UUID
 
+from datetime import datetime, timezone
+from sqlalchemy import desc, select
 from app.core.database import AsyncSessionLocal
 from app.repositories.project_repo import ProjectRepository
 from app.repositories.session_repo import SessionRepository
+from app.domain.models.models import Checkpoint
+from app.services.settings_service import SettingsService
+from app.services.email_service import email_service, format_duration
+from app.automation.notification_manager import notification_manager
 from app.launcher.process_manager import WindowsProcessManager
 from app.monitoring.system_collector import SystemCollector
 from app.websockets.ws_manager import ws_manager
@@ -235,6 +241,9 @@ class TrainingManager:
 
             # Check if process finished
             if active_run.pm.process and active_run.pm.process.poll() is not None:
+                if active_run.status == "CANCELLED":
+                    break
+
                 exit_code = active_run.pm.process.poll()
                 final_status = "COMPLETED" if exit_code == 0 else "FAILED"
                 logger.info(f"Process for session {session_id_str} exited with code {exit_code} ({final_status})")
@@ -267,21 +276,117 @@ class TrainingManager:
                     "exit_code": exit_code
                 })
 
-                # If training completed successfully, save model, release GPU, and trigger 30s auto shutdown countdown dialog
+                # If training completed successfully, run post-training workflow (checkpoint, report, email, then power action)
                 if final_status == "COMPLETED":
-                    logger.info(f"Training completed successfully. Saving final model & scheduling Auto Shutdown Confirmation Dialog (30s)...")
-                    ctx = ExecutionContext(
-                        session_id=session_id_str,
-                        project_id=active_run.project_id,
-                        output_dir="./storage/outputs",
-                        checkpoint_dir="./storage/checkpoints"
+                    asyncio.create_task(
+                        self._handle_training_completion(session_id_str, session_uuid, active_run.project_id)
                     )
-                    await action_executor.execute_action("SAVE_BEST_MODEL", {}, ctx)
-                    await action_executor.execute_action("SYSTEM_SHUTDOWN", {"grace_period_sec": 30}, ctx)
 
                 break
 
             await asyncio.sleep(1.0)
+
+    async def _handle_training_completion(self, session_id_str: str, session_uuid: UUID, project_id_str: str) -> None:
+        """Execute post-training checkpointing, reporting, email notification, and configured power action."""
+        try:
+            async with AsyncSessionLocal() as db:
+                proj_repo = ProjectRepository(db)
+                sess_repo = SessionRepository(db)
+                settings_svc = SettingsService(db)
+
+                project = await proj_repo.get_by_id(UUID(project_id_str))
+                session_obj = await sess_repo.get_by_id(session_uuid)
+                app_settings = await settings_svc.get_settings()
+
+                ckpt_result = await db.execute(
+                    select(Checkpoint)
+                    .where(Checkpoint.session_id == session_uuid)
+                    .order_by(desc(Checkpoint.is_best), desc(Checkpoint.created_at))
+                    .limit(1)
+                )
+                latest_ckpt = ckpt_result.scalars().first()
+
+            output_dir = (project.output_dir if project and project.output_dir else None) or "./storage/outputs"
+            checkpoint_dir = (project.checkpoint_dir if project and project.checkpoint_dir else None) or "./storage/checkpoints"
+
+            ctx = ExecutionContext(
+                session_id=session_id_str,
+                project_id=project_id_str,
+                output_dir=output_dir,
+                checkpoint_dir=checkpoint_dir,
+            )
+
+            # 1. Save best model checkpoint & generate PDF report
+            save_res = await action_executor.execute_action("SAVE_BEST_MODEL", {}, ctx)
+            await action_executor.execute_action("GENERATE_REPORT", {}, ctx)
+
+            if save_res.success and save_res.details.get("saved_path"):
+                checkpoint_info = os.path.basename(save_res.details["saved_path"])
+            elif latest_ckpt:
+                checkpoint_info = f"{latest_ckpt.filename} (Epoch {latest_ckpt.epoch})"
+            else:
+                checkpoint_info = "No checkpoint file generated"
+
+            # 2. Resolve automation & shutdown preferences
+            project_auto = bool(project.automation_enabled) if project else True
+            auto_shutdown_enabled = bool(app_settings.get("auto_shutdown_enabled", True)) and project_auto
+            configured_action = str(app_settings.get("auto_shutdown_action", "SHUTDOWN")).upper()
+            if configured_action not in {"SHUTDOWN", "SLEEP", "HIBERNATE"}:
+                configured_action = "SHUTDOWN"
+            delay_sec = max(0, int(app_settings.get("auto_shutdown_delay_sec", 30)))
+            effective_action = configured_action if auto_shutdown_enabled else "NONE"
+
+            # 3. Send email notification BEFORE triggering power action
+            if app_settings.get("email_notifications_enabled", False):
+                completed_at = (session_obj.end_time if session_obj and session_obj.end_time else datetime.now(timezone.utc))
+                duration_str = format_duration(session_obj.start_time if session_obj else None, completed_at)
+                completed_at_str = completed_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+                async with AsyncSessionLocal() as email_db:
+                    email_res = await email_service.send_training_completed_email(
+                        email_db,
+                        session_id=session_uuid,
+                        project_id=UUID(project_id_str) if project_id_str else None,
+                        project_name=project.name if project else "TrainPilot Project",
+                        model_name=project.model_name if project else "ML Model",
+                        completion_status="COMPLETED",
+                        duration_str=duration_str,
+                        checkpoint_info=checkpoint_info,
+                        completed_at_str=completed_at_str,
+                        system_action=effective_action,
+                        shutdown_delay_sec=delay_sec if auto_shutdown_enabled else None,
+                    )
+
+                await ws_manager.broadcast_to_session(session_id_str, {
+                    "type": "EMAIL_NOTIFICATION_STATUS",
+                    "session_id": session_id_str,
+                    "email_status": email_res,
+                })
+
+                if email_res.get("status") == "FAILED":
+                    await notification_manager.send_notification(
+                        session_uuid,
+                        "Email Notification Failed",
+                        email_res.get("error", "Could not send completion email."),
+                        channel="DESKTOP",
+                    )
+
+            # 4. Execute configured system power action only if enabled
+            if auto_shutdown_enabled:
+                action_map = {
+                    "SHUTDOWN": "SYSTEM_SHUTDOWN",
+                    "SLEEP": "SYSTEM_SLEEP",
+                    "HIBERNATE": "SYSTEM_HIBERNATE",
+                }
+                await action_executor.execute_action(
+                    action_map[configured_action],
+                    {"grace_period_sec": delay_sec},
+                    ctx,
+                )
+            else:
+                logger.info(f"Automatic power action disabled for session {session_id_str}. Skipping shutdown/sleep/hibernate.")
+        except Exception as e:
+            logger.error(f"Error in post-training completion workflow for session {session_id_str}: {e}", exc_info=True)
 
     async def pause_training(self, session_id: str) -> bool:
         active_run = self.active_sessions.get(session_id)

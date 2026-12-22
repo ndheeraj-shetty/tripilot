@@ -291,6 +291,23 @@ class Notification(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+class EmailNotificationLog(Base):
+    __tablename__ = "email_notification_logs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id = Column(UUID(as_uuid=True), ForeignKey("training_sessions.id", ondelete="CASCADE"), nullable=True, index=True)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    recipient_email = Column(String(255), nullable=False)
+    subject = Column(String(255), nullable=False)
+    notification_type = Column(String(50), nullable=False, default="TRAINING_COMPLETED", index=True)
+    system_action = Column(String(50), nullable=True)
+    shutdown_delay_sec = Column(Integer, nullable=True)
+    status = Column(String(50), nullable=False, default="PENDING", index=True)
+    error_message = Column(Text, nullable=True)
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
 class RollbackHistory(Base):
     __tablename__ = "rollback_history"
 
