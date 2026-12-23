@@ -17,10 +17,12 @@ interface TrainingProcessCardProps {
   progressPct: number;
   etaSec: number;
   elapsedSec: number;
-  loss?: number;
-  valLoss?: number;
-  accuracy?: number;
-  learningRate?: number;
+  loss?: number | null;
+  valLoss?: number | null;
+  accuracy?: number | null;
+  evalMetricName?: string | null;
+  evalMetricValue?: number | null;
+  learningRate?: number | null;
 }
 
 export const TrainingProcessCard: React.FC<TrainingProcessCardProps> = ({
@@ -36,6 +38,8 @@ export const TrainingProcessCard: React.FC<TrainingProcessCardProps> = ({
   loss,
   valLoss,
   accuracy,
+  evalMetricName,
+  evalMetricValue,
   learningRate,
 }) => {
   const getStatusBadge = () => {
@@ -98,22 +102,14 @@ export const TrainingProcessCard: React.FC<TrainingProcessCardProps> = ({
       </div>
 
       {/* Key Metric Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 text-xs font-mono">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 text-xs font-mono">
         <div className="bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
           <div className="text-slate-400 text-[10px] uppercase flex items-center gap-1">
             <AcademicCapIcon className="w-3.5 h-3.5 text-blue-400" /> Current Epoch
           </div>
           <div className="text-base font-bold text-white mt-1">
-            {currentEpoch} <span className="text-slate-500 text-xs">/ {totalEpochs}</span>
-          </div>
-        </div>
-
-        <div className="bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
-          <div className="text-slate-400 text-[10px] uppercase flex items-center gap-1">
-            <CircleStackIcon className="w-3.5 h-3.5 text-purple-400" /> Current Batch
-          </div>
-          <div className="text-base font-bold text-white mt-1">
-            {currentBatch} <span className="text-slate-500 text-xs">/ {totalBatches}</span>
+            {currentEpoch}
+            {totalEpochs > 0 && <span className="text-slate-500 text-xs"> / {totalEpochs}</span>}
           </div>
         </div>
 
@@ -128,11 +124,17 @@ export const TrainingProcessCard: React.FC<TrainingProcessCardProps> = ({
 
         <div className="bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
           <div className="text-slate-400 text-[10px] uppercase flex items-center gap-1">
-            <SparklesIcon className="w-3.5 h-3.5 text-emerald-400" /> Accuracy / LR
+            <SparklesIcon className="w-3.5 h-3.5 text-emerald-400" /> {evalMetricName || 'Accuracy'} / LR
           </div>
           <div className="text-base font-bold text-emerald-400 mt-1">
-            {accuracy !== undefined ? `${(accuracy * 100).toFixed(1)}%` : 'N/A'}{' '}
-            <span className="text-slate-500 text-[10px]">({learningRate || 0.001})</span>
+            {evalMetricValue !== undefined && evalMetricValue !== null
+              ? `${evalMetricValue.toFixed(2)}${['accuracy', 'mAP50-95', 'mAP50', 'precision', 'recall', 'f1_score'].includes(evalMetricName || 'accuracy') ? '%' : ''}`
+              : accuracy !== undefined && accuracy !== null
+              ? `${(accuracy <= 1 ? accuracy * 100 : accuracy).toFixed(2)}%`
+              : 'N/A'}{' '}
+            <span className="text-slate-500 text-[10px]">
+              ({learningRate !== undefined && learningRate !== null ? learningRate : 'LR: N/A'})
+            </span>
           </div>
         </div>
       </div>

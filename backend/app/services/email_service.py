@@ -202,10 +202,15 @@ class EmailNotificationService:
         return result.scalars().first()
 
     async def has_sent_completion_email(self, db: AsyncSession, session_id: UUID) -> bool:
+        return await self.has_sent_notification_type(db, session_id, "TRAINING_COMPLETED")
+
+    async def has_sent_notification_type(
+        self, db: AsyncSession, session_id: UUID, notification_type: str
+    ) -> bool:
         result = await db.execute(
             select(EmailNotificationLog.id).where(
                 EmailNotificationLog.session_id == session_id,
-                EmailNotificationLog.notification_type == "TRAINING_COMPLETED",
+                EmailNotificationLog.notification_type == notification_type,
                 EmailNotificationLog.status == "SENT",
             ).limit(1)
         )
@@ -409,6 +414,158 @@ class EmailNotificationService:
         except Exception as e:
             err = f"Unexpected error sending test email: {e}"
 
+        log_entry.status = "FAILED"
+        log_entry.error_message = err
+        await db.commit()
+        return {"status": "FAILED", "log_id": str(log_entry.id), "recipient_email": target_email, "error": err}
+
+    async def send_failure_or_anomaly_email(
+        self,
+        db: AsyncSession,
+        *,
+        session_id: UUID,
+        project_id: Optional[UUID],
+        project_name: str,
+        model_name: str,
+        notification_type: str,
+        alert_title: str,
+        reason: str,
+        action_taken: str = "NONE",
+        stderr_lines: Optional[List[str]] = None,
+        details: Optional[Dict[str, str]] = None,
+        recipient_email: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send an alert email for FAILED runs, Zombie interventions, GPU overheating, or low disk."""
+        if await self.has_sent_notification_type(db, session_id, notification_type):
+            return {
+                "status": "SKIPPED",
+                "session_id": str(session_id),
+                "message": f"{notification_type} alert already sent for this session.",
+            }
+
+        target_email = recipient_email or await self.get_owner_email(db, project_id=project_id)
+        subject = f"TrainPilot Alert - {alert_title}"
+
+        log_entry = EmailNotificationLog(
+            session_id=session_id,
+            project_id=project_id,
+            recipient_email=target_email or "",
+            subject=subject,
+            notification_type=notification_type,
+            system_action=action_taken,
+            status="PENDING",
+        )
+        db.add(log_entry)
+        await db.commit()
+        await db.refresh(log_entry)
+
+        if not is_valid_email(target_email):
+            err = f"Invalid or missing recipient email address: '{target_email or ''}'."
+            log_entry.status = "FAILED"
+            log_entry.error_message = err
+            await db.commit()
+            return {"status": "FAILED", "log_id": str(log_entry.id), "error": err}
+
+        if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+            err = "SMTP credentials (SMTP_USER / SMTP_PASSWORD) are not configured."
+            log_entry.status = "FAILED"
+            log_entry.error_message = err
+            await db.commit()
+            return {"status": "FAILED", "log_id": str(log_entry.id), "error": err}
+
+        details_rows = ""
+        for k, v in (details or {}).items():
+            details_rows += (
+                f'<tr><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;color:#94a3b8;width:40%;">'
+                f'{html.escape(str(k))}</td>'
+                f'<td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;color:#e2e8f0;font-family:monospace;">'
+                f'{html.escape(str(v))}</td></tr>'
+            )
+
+        stderr_block = ""
+        stderr_text = ""
+        if stderr_lines:
+            tail = stderr_lines[-20:]
+            stderr_text = "\n\nLast 20 stderr lines:\n" + "\n".join(tail)
+            escaped_stderr = html.escape("\n".join(tail))
+            stderr_block = (
+                f'<div style="margin-top:18px;">'
+                f'<div style="font-size:12px;font-weight:700;color:#fca5a5;margin-bottom:8px;">Last 20 lines of stderr</div>'
+                f'<pre style="margin:0;padding:12px;background-color:#020617;border:1px solid #334155;border-radius:10px;'
+                f'font-size:11px;line-height:1.5;color:#f87171;white-space:pre-wrap;word-break:break-word;">{escaped_stderr}</pre>'
+                f'</div>'
+            )
+
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>{html.escape(subject)}</title></head>
+<body style="margin:0;padding:32px 16px;background-color:#0f172a;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0;">
+  <table role="presentation" width="620" align="center" cellspacing="0" cellpadding="0" style="max-width:620px;width:100%;background-color:#1e293b;border:1px solid #334155;border-radius:16px;overflow:hidden;">
+    <tr>
+      <td style="background:linear-gradient(135deg,#991b1b,#0f172a);padding:24px 28px;border-bottom:1px solid #334155;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:#fca5a5;">TrainPilot Guard &amp; Alert</div>
+        <h2 style="margin:8px 0 0 0;font-size:20px;color:#ffffff;">{html.escape(alert_title)}</h2>
+        <p style="margin:6px 0 0 0;font-size:12px;color:#cbd5e1;">Session ID: <span style="font-family:monospace;">{html.escape(str(session_id))}</span></p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px 28px;">
+        <p style="margin:0 0 16px 0;font-size:14px;line-height:1.6;color:#f1f5f9;">{html.escape(reason)}</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0f172a;border:1px solid #334155;border-radius:12px;">
+          <tr><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;color:#94a3b8;width:40%;">Project</td><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;font-weight:600;color:#ffffff;">{html.escape(project_name)}</td></tr>
+          <tr><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;color:#94a3b8;">Model</td><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;font-weight:600;color:#ffffff;">{html.escape(model_name)}</td></tr>
+          <tr><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;color:#94a3b8;">Action Taken</td><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;font-weight:700;color:#fbbf24;">{html.escape(action_taken)}</td></tr>
+          <tr><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;color:#94a3b8;">Timestamp</td><td style="padding:10px 14px;border-bottom:1px solid #1e293b;font-size:13px;color:#e2e8f0;">{html.escape(now_str)}</td></tr>
+          {details_rows}
+        </table>
+        {stderr_block}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+        text_body = (
+            f"{subject}\n\n"
+            f"Project: {project_name}\n"
+            f"Model: {model_name}\n"
+            f"Reason: {reason}\n"
+            f"Action Taken: {action_taken}\n"
+            f"Timestamp: {now_str}\n"
+            f"{stderr_text}\n"
+        )
+
+        try:
+            await self._send_smtp_message(target_email, subject, text_body, html_body)
+            log_entry.status = "SENT"
+            log_entry.sent_at = datetime.now(timezone.utc)
+            db.add(
+                Notification(
+                    session_id=session_id,
+                    title=subject,
+                    message=reason,
+                    channel="EMAIL",
+                    status="SENT",
+                )
+            )
+            await db.commit()
+            return {
+                "status": "SENT",
+                "log_id": str(log_entry.id),
+                "recipient_email": target_email,
+                "notification_type": notification_type,
+            }
+        except aiosmtplib.SMTPAuthenticationError as e:
+            err = f"SMTP authentication failed: {e}"
+        except asyncio.TimeoutError:
+            err = f"SMTP connection timed out after {settings.SMTP_TIMEOUT_SEC}s."
+        except aiosmtplib.SMTPException as e:
+            err = f"SMTP error: {e}"
+        except Exception as e:
+            err = f"Unexpected error sending alert email: {e}"
+
+        logger.error(f"Failed to send {notification_type} email for session {session_id}: {err}")
         log_entry.status = "FAILED"
         log_entry.error_message = err
         await db.commit()

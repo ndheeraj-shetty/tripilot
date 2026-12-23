@@ -57,5 +57,15 @@ export interface AppSettings {
   auto_shutdown_enabled: boolean;
   auto_shutdown_action: 'SHUTDOWN' | 'SLEEP' | 'HIBERNATE';
   auto_shutdown_delay_sec: number;
+  electricity_rate_per_kwh: number;
+  cloud_gpu_rate_per_hr: number;
+  zombie_guard_enabled: boolean;
+  zombie_action: 'TERMINATE' | 'PAUSE';
+  nan_loss_auto_stop: boolean;
+  gpu_idle_timeout_min: number;
+  early_stopping_patience: number;
+  gpu_overheat_threshold_c: number;
+  low_disk_threshold_gb: number;
+  failure_anomaly_email_enabled: boolean;
   smtp_status?: SmtpStatus;
 }

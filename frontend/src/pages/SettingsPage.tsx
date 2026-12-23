@@ -13,6 +13,8 @@ import {
   CheckCircleIcon,
   ExclamationTriangleIcon,
   ClockIcon,
+  CurrencyDollarIcon,
+  ShieldExclamationIcon,
 } from '@heroicons/react/24/outline';
 import { useSettings } from '../hooks/useSettings';
 import { useToast } from '../components/common/Toast';
@@ -36,6 +38,16 @@ const settingsSchema = z.object({
   auto_shutdown_enabled: z.boolean(),
   auto_shutdown_action: z.enum(['SHUTDOWN', 'SLEEP', 'HIBERNATE']),
   auto_shutdown_delay_sec: z.coerce.number().int().min(5, 'Minimum 5 seconds').max(3600, 'Maximum 3600 seconds'),
+  electricity_rate_per_kwh: z.coerce.number().min(0, 'Must be >= 0').max(10, 'Must be <= 10'),
+  cloud_gpu_rate_per_hr: z.coerce.number().min(0, 'Must be >= 0').max(100, 'Must be <= 100'),
+  zombie_guard_enabled: z.boolean(),
+  zombie_action: z.enum(['TERMINATE', 'PAUSE']),
+  nan_loss_auto_stop: z.boolean(),
+  gpu_idle_timeout_min: z.coerce.number().int().min(1, 'Minimum 1 minute').max(240),
+  early_stopping_patience: z.coerce.number().int().min(1, 'Minimum 1 epoch').max(100),
+  gpu_overheat_threshold_c: z.coerce.number().min(50).max(110),
+  low_disk_threshold_gb: z.coerce.number().min(0.5).max(500),
+  failure_anomaly_email_enabled: z.boolean(),
 });
 
 type SettingsFormData = z.infer<typeof settingsSchema>;
@@ -78,6 +90,16 @@ export const SettingsPage: React.FC = () => {
         auto_shutdown_enabled: settings.auto_shutdown_enabled ?? true,
         auto_shutdown_action: (settings.auto_shutdown_action as 'SHUTDOWN' | 'SLEEP' | 'HIBERNATE') || 'SHUTDOWN',
         auto_shutdown_delay_sec: settings.auto_shutdown_delay_sec ?? 30,
+        electricity_rate_per_kwh: settings.electricity_rate_per_kwh ?? 0.15,
+        cloud_gpu_rate_per_hr: settings.cloud_gpu_rate_per_hr ?? 2.5,
+        zombie_guard_enabled: settings.zombie_guard_enabled ?? true,
+        zombie_action: (settings.zombie_action as 'TERMINATE' | 'PAUSE') || 'TERMINATE',
+        nan_loss_auto_stop: settings.nan_loss_auto_stop ?? true,
+        gpu_idle_timeout_min: settings.gpu_idle_timeout_min ?? 10,
+        early_stopping_patience: settings.early_stopping_patience ?? 5,
+        gpu_overheat_threshold_c: settings.gpu_overheat_threshold_c ?? 88,
+        low_disk_threshold_gb: settings.low_disk_threshold_gb ?? 5,
+        failure_anomaly_email_enabled: settings.failure_anomaly_email_enabled ?? true,
       });
     }
   }, [settings, reset]);
@@ -323,6 +345,110 @@ export const SettingsPage: React.FC = () => {
               <PaperAirplaneIcon className="w-4 h-4 text-blue-400" />
               {isSendingTest ? 'Sending Test Email...' : 'Send Test Email'}
             </button>
+          </div>
+        </div>
+
+        {/* Real Electricity & Cloud Cost Calculator */}
+        <div className="glass-panel p-6 rounded-2xl space-y-4">
+          <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm">
+            <CurrencyDollarIcon className="w-5 h-5" />
+            <span>Electricity &amp; Cloud Cost Calculator</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="block text-slate-400 mb-1">Local Electricity Rate ($/kWh)</label>
+              <input
+                type="number"
+                step="0.01"
+                {...register('electricity_rate_per_kwh')}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Equivalent Cloud GPU Rate ($/hr)</label>
+              <input
+                type="number"
+                step="0.05"
+                {...register('cloud_gpu_rate_per_hr')}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-blue-500"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Zombie Run & Anomaly Protection */}
+        <div className="glass-panel p-6 rounded-2xl space-y-4">
+          <div className="flex items-center gap-2 text-rose-400 font-semibold text-sm">
+            <ShieldExclamationIcon className="w-5 h-5" />
+            <span>Zombie Run Guard &amp; Failure/Anomaly Alerts</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <label className="flex items-center justify-between bg-slate-900/70 border border-slate-800 rounded-xl px-4 py-3 cursor-pointer">
+              <span className="text-white font-medium">Enable Zombie Guard</span>
+              <input type="checkbox" {...register('zombie_guard_enabled')} className="w-4 h-4 accent-blue-500 rounded" />
+            </label>
+
+            <label className="flex items-center justify-between bg-slate-900/70 border border-slate-800 rounded-xl px-4 py-3 cursor-pointer">
+              <span className="text-white font-medium">Auto-Stop on NaN Loss</span>
+              <input type="checkbox" {...register('nan_loss_auto_stop')} className="w-4 h-4 accent-blue-500 rounded" />
+            </label>
+
+            <label className="flex items-center justify-between bg-slate-900/70 border border-slate-800 rounded-xl px-4 py-3 cursor-pointer">
+              <span className="text-white font-medium">Failure &amp; Anomaly Emails</span>
+              <input
+                type="checkbox"
+                {...register('failure_anomaly_email_enabled')}
+                className="w-4 h-4 accent-blue-500 rounded"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 text-xs">
+            <div>
+              <label className="block text-slate-400 mb-1">Zombie Action</label>
+              <select
+                {...register('zombie_action')}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500"
+              >
+                <option value="TERMINATE">Terminate</option>
+                <option value="PAUSE">Pause</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">GPU Idle Timeout (min)</label>
+              <input
+                type="number"
+                {...register('gpu_idle_timeout_min')}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Early Stop Patience (epochs)</label>
+              <input
+                type="number"
+                {...register('early_stopping_patience')}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Overheat Alert (°C)</label>
+              <input
+                type="number"
+                step="0.5"
+                {...register('gpu_overheat_threshold_c')}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Low Disk Alert (GB)</label>
+              <input
+                type="number"
+                step="0.5"
+                {...register('low_disk_threshold_gb')}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-blue-500"
+              />
+            </div>
           </div>
         </div>
 

@@ -7,6 +7,8 @@ interface CostSavingsCardProps {
   moneySaved: number;
   gpuHoursSaved: number;
   gpuReleasesCount: number;
+  cloudGpuRate?: number;
+  electricityRate?: number;
 }
 
 export const CostSavingsCard: React.FC<CostSavingsCardProps> = ({
@@ -15,6 +17,8 @@ export const CostSavingsCard: React.FC<CostSavingsCardProps> = ({
   moneySaved,
   gpuHoursSaved,
   gpuReleasesCount,
+  cloudGpuRate = 2.5,
+  electricityRate = 0.15,
 }) => {
   return (
     <div className="glass-panel p-5 rounded-2xl space-y-4 border border-slate-800 shadow-xl bg-gradient-to-br from-slate-900/90 via-slate-900/60 to-emerald-950/20">
@@ -24,7 +28,7 @@ export const CostSavingsCard: React.FC<CostSavingsCardProps> = ({
           <h3 className="font-bold text-white text-sm tracking-tight">Cost Saving Analytics</h3>
         </div>
         <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-[11px] font-bold">
-          Configured Rate: $2.50 / GPU Hr
+          Cloud: ${cloudGpuRate.toFixed(2)}/hr &bull; Elec: ${electricityRate.toFixed(2)}/kWh
         </span>
       </div>
 

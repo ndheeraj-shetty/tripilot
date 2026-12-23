@@ -26,6 +26,16 @@ class SettingsService:
             "auto_shutdown_enabled": settings.AUTO_SHUTDOWN_ENABLED,
             "auto_shutdown_action": settings.AUTO_SHUTDOWN_ACTION,
             "auto_shutdown_delay_sec": settings.AUTO_SHUTDOWN_DELAY_SEC,
+            "electricity_rate_per_kwh": settings.ELECTRICITY_RATE_PER_KWH,
+            "cloud_gpu_rate_per_hr": settings.CLOUD_GPU_RATE_PER_HR,
+            "zombie_guard_enabled": settings.ZOMBIE_GUARD_ENABLED,
+            "zombie_action": settings.ZOMBIE_ACTION,
+            "nan_loss_auto_stop": settings.NAN_LOSS_AUTO_STOP,
+            "gpu_idle_timeout_min": settings.GPU_IDLE_TIMEOUT_MIN,
+            "early_stopping_patience": settings.EARLY_STOPPING_PATIENCE,
+            "gpu_overheat_threshold_c": settings.GPU_OVERHEAT_THRESHOLD_C,
+            "low_disk_threshold_gb": settings.LOW_DISK_THRESHOLD_GB,
+            "failure_anomaly_email_enabled": settings.FAILURE_ANOMALY_EMAIL_ENABLED,
         }
         merged.update(stored_configs)
         merged["smtp_status"] = email_service.get_smtp_status()

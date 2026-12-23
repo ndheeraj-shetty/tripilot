@@ -46,6 +46,18 @@ class Settings(BaseSettings):
     AUTO_SHUTDOWN_ACTION: str = "SHUTDOWN"
     AUTO_SHUTDOWN_DELAY_SEC: int = 30
 
+    # Cost Calculator & Zombie Guard Defaults
+    ELECTRICITY_RATE_PER_KWH: float = 0.15
+    CLOUD_GPU_RATE_PER_HR: float = 2.50
+    ZOMBIE_GUARD_ENABLED: bool = True
+    ZOMBIE_ACTION: str = "TERMINATE"
+    NAN_LOSS_AUTO_STOP: bool = True
+    GPU_IDLE_TIMEOUT_MIN: int = 10
+    EARLY_STOPPING_PATIENCE: int = 5
+    GPU_OVERHEAT_THRESHOLD_C: float = 88.0
+    LOW_DISK_THRESHOLD_GB: float = 5.0
+    FAILURE_ANOMALY_EMAIL_ENABLED: bool = True
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

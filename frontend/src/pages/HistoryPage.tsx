@@ -24,6 +24,11 @@ interface TrainingSessionHistoryItem {
   final_val_loss: number | null;
   eval_metric_name: string | null;
   eval_metric_value: number | null;
+  avg_gpu_power_watts?: number | null;
+  energy_kwh?: number | null;
+  electricity_cost?: number | null;
+  cloud_cost?: number | null;
+  money_saved?: number | null;
 }
 
 const PCT_METRICS = new Set(['accuracy', 'mAP50-95', 'mAP50', 'precision', 'recall', 'f1_score']);
@@ -141,8 +146,9 @@ export const HistoryPage: React.FC = () => {
             ) : (
               filteredHistory.map((run) => {
                 const durationHrs = run.duration_sec != null ? run.duration_sec / 3600 : 0;
-                const estCost = durationHrs * 2.5;
-                const saved = run.status === 'COMPLETED' ? estCost * 0.5 : 0;
+                const cloudCost = run.cloud_cost != null ? run.cloud_cost : durationHrs * 2.5;
+                const elecCost = run.electricity_cost;
+                const saved = run.money_saved != null ? run.money_saved : 0;
                 const metricName = run.eval_metric_name || 'Accuracy';
                 const isPct = PCT_METRICS.has(metricName);
                 const evalStr =
@@ -172,10 +178,17 @@ export const HistoryPage: React.FC = () => {
                         Loss: {run.final_loss != null ? run.final_loss.toFixed(4) : 'N/A'}
                       </div>
                     </td>
-                    <td className="p-3 text-purple-300">{durationHrs.toFixed(2)} hrs</td>
+                    <td className="p-3 text-purple-300">
+                      <div>{durationHrs.toFixed(2)} hrs</div>
+                      {run.energy_kwh != null && (
+                        <div className="text-slate-500 text-[10px]">{run.energy_kwh.toFixed(3)} kWh</div>
+                      )}
+                    </td>
                     <td className="p-3">
                       <div className="text-emerald-400 font-bold">${saved.toFixed(2)}</div>
-                      <div className="text-slate-500 text-[10px]">Cost: ${estCost.toFixed(2)}</div>
+                      <div className="text-slate-500 text-[10px]">
+                        {elecCost != null ? `Elec: $${elecCost.toFixed(3)} vs ` : ''}Cloud: ${cloudCost.toFixed(2)}
+                      </div>
                     </td>
                     <td className="p-3">
                       <span

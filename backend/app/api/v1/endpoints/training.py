@@ -148,18 +148,20 @@ async def get_training_status(session_id: UUID, db: AsyncSession = Depends(get_d
 
 @router.get("/logs")
 async def get_training_logs(session_id: UUID, limit: int = 500, db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import text
     sid_str = str(session_id)
     if sid_str in training_manager.active_sessions:
         return {"logs": training_manager.active_sessions[sid_str].logs_history[-limit:]}
 
-    repo = SessionRepository(db)
-    # Query database logs
-    result = await db.execute(
-        "SELECT stream, log_line, timestamp FROM session_logs WHERE session_id = :sid ORDER BY id ASC LIMIT :lim",
-        {"sid": session_id, "lim": limit}
-    )
-    logs = [f"[{row[0].upper()}] {row[1]}" for row in result.fetchall()]
-    return {"logs": logs}
+    try:
+        result = await db.execute(
+            text("SELECT stream, log_line, timestamp FROM session_logs WHERE session_id = :sid ORDER BY id ASC LIMIT :lim"),
+            {"sid": sid_str, "lim": limit},
+        )
+        logs = [f"[{row[0].upper()}] {row[1]}" for row in result.fetchall()]
+        return {"logs": logs}
+    except Exception:
+        return {"logs": []}
 
 @router.get("/sessions")
 async def list_training_sessions(
@@ -167,9 +169,14 @@ async def list_training_sessions(
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
 ):
-    from sqlalchemy import desc, select
-    from app.domain.models.models import Metric
+    from sqlalchemy import desc, func, select
+    from app.domain.models.models import Metric, SystemTelemetry
     from app.repositories.project_repo import ProjectRepository
+    from app.services.settings_service import SettingsService
+
+    app_settings = await SettingsService(db).get_settings()
+    elec_rate = float(app_settings.get("electricity_rate_per_kwh", 0.15))
+    cloud_rate = float(app_settings.get("cloud_gpu_rate_per_hr", 2.50))
 
     repo = SessionRepository(db)
     proj_repo = ProjectRepository(db)
@@ -222,6 +229,24 @@ async def list_training_sessions(
                 et = et.replace(tzinfo=st.tzinfo)
             duration_sec = max(0, int((et - st).total_seconds()))
 
+        avg_watts_res = await db.execute(
+            select(func.avg(SystemTelemetry.gpu_power_draw_watts)).where(
+                SystemTelemetry.session_id == s.id,
+                SystemTelemetry.gpu_power_draw_watts.isnot(None),
+            )
+        )
+        avg_watts = avg_watts_res.scalar()
+        duration_hrs = (duration_sec / 3600.0) if duration_sec is not None else 0.0
+        energy_kwh = round((float(avg_watts) / 1000.0) * duration_hrs, 5) if avg_watts is not None and duration_sec is not None else None
+        electricity_cost = round(energy_kwh * elec_rate, 4) if energy_kwh is not None else None
+        cloud_cost = round(duration_hrs * cloud_rate, 4) if duration_sec is not None else None
+        if cloud_cost is not None and electricity_cost is not None:
+            money_saved = round(max(0.0, cloud_cost - electricity_cost), 4)
+        elif cloud_cost is not None and s.status == "COMPLETED":
+            money_saved = round(cloud_cost, 4)
+        else:
+            money_saved = 0.0
+
         items.append({
             "id": str(s.id),
             "project_id": str(s.project_id),
@@ -240,6 +265,11 @@ async def list_training_sessions(
             "final_val_loss": latest_m.val_loss if latest_m else None,
             "eval_metric_name": eval_name,
             "eval_metric_value": eval_val,
+            "avg_gpu_power_watts": round(float(avg_watts), 2) if avg_watts is not None else None,
+            "energy_kwh": energy_kwh,
+            "electricity_cost": electricity_cost,
+            "cloud_cost": cloud_cost,
+            "money_saved": money_saved,
         })
     return {"sessions": items}
 
@@ -265,6 +295,10 @@ async def get_training_metrics(session_id: UUID, limit: int = 500, db: AsyncSess
             "eval_metric_name": m.eval_metric_name,
             "eval_metric_value": m.eval_metric_value,
             "extra_metrics": m.extra_metrics or {},
+            "total_epochs": (m.extra_metrics or {}).get("total_epochs"),
+            "current_batch": (m.extra_metrics or {}).get("current_batch", m.step),
+            "total_batches": (m.extra_metrics or {}).get("total_batches"),
+            "progress_pct": (m.extra_metrics or {}).get("progress_pct"),
             "learning_rate": m.learning_rate,
             "step_time_ms": m.step_time_ms,
             "timestamp": m.timestamp.isoformat() if m.timestamp else None,
@@ -280,6 +314,10 @@ async def get_training_metrics(session_id: UUID, limit: int = 500, db: AsyncSess
             "model_name": proj.model_name if proj else "Unknown",
             "session_name": sess.session_name,
             "status": sess.status,
+            "pid": sess.pid,
+            "exit_code": sess.exit_code,
+            "start_time": sess.start_time.isoformat() if sess.start_time else None,
+            "end_time": sess.end_time.isoformat() if sess.end_time else None,
         },
         "metrics": serialized,
     }

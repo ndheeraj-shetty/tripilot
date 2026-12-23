@@ -53,6 +53,8 @@ export const TrainingPage: React.FC = () => {
     moneySaved,
     gpuHoursSaved,
     gpuReleasesCount,
+    electricityRate,
+    cloudGpuRate,
     autoShutdownSec,
     autoShutdownEnabled,
     isShutdownInitiating,
@@ -223,6 +225,8 @@ export const TrainingPage: React.FC = () => {
         moneySaved={moneySaved}
         gpuHoursSaved={gpuHoursSaved}
         gpuReleasesCount={gpuReleasesCount}
+        cloudGpuRate={cloudGpuRate}
+        electricityRate={electricityRate}
       />
 
       {/* Real-Time Process Monitor & GPU Lifecycle Grid */}
@@ -240,17 +244,20 @@ export const TrainingPage: React.FC = () => {
           loss={latestMetric?.loss}
           valLoss={latestMetric?.val_loss}
           accuracy={latestMetric?.accuracy}
+          evalMetricName={latestMetric?.eval_metric_name}
+          evalMetricValue={latestMetric?.eval_metric_value}
           learningRate={latestMetric?.learning_rate}
         />
 
         <GPULifecycleCard
           gpuState={gpuState}
-          gpuUtilization={telemetry?.gpu_utilization_pct || 0}
-          gpuMemoryUsedMb={telemetry?.gpu_memory_used_mb || 0}
-          gpuMemoryTotalMb={telemetry?.gpu_memory_total_mb || 24576}
-          gpuTemperatureC={telemetry?.gpu_temperature_c || 0}
-          gpuPowerDrawWatts={telemetry?.gpu_power_draw_watts || 0}
-          gpuName={telemetry?.gpu_name || 'NVIDIA GeForce RTX 4090'}
+          gpuAvailable={telemetry?.gpu_available}
+          gpuUtilization={telemetry?.gpu_utilization_pct}
+          gpuMemoryUsedMb={telemetry?.gpu_memory_used_mb}
+          gpuMemoryTotalMb={telemetry?.gpu_memory_total_mb}
+          gpuTemperatureC={telemetry?.gpu_temperature_c}
+          gpuPowerDrawWatts={telemetry?.gpu_power_draw_watts}
+          gpuName={telemetry?.gpu_name}
           onReleaseGpu={handleReleaseGpu}
         />
       </div>

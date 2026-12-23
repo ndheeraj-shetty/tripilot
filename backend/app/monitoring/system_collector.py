@@ -1,7 +1,6 @@
 import psutil
 import time
 import logging
-import random
 from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -75,37 +74,35 @@ class SystemCollector:
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
 
-        # 5. GPU Telemetry (NVML or Realistic Simulation)
+        # 5. GPU Telemetry (Real NVML only — never fabricate GPU metrics)
         gpu_pct: Optional[float] = None
         gpu_vram_used_mb: Optional[float] = None
         gpu_vram_total_mb: Optional[float] = None
         gpu_temp_c: Optional[float] = None
         gpu_power_w: Optional[float] = None
+        gpu_name: str = "No NVIDIA GPU detected (CPU Mode)"
+        gpu_available: bool = False
 
         if HAS_NVML and self.gpu_handle:
             try:
+                gpu_available = True
+                raw_name = pynvml.nvmlDeviceGetName(self.gpu_handle)
+                gpu_name = raw_name.decode("utf-8") if isinstance(raw_name, bytes) else str(raw_name)
+
                 util = pynvml.nvmlDeviceGetUtilizationRates(self.gpu_handle)
                 gpu_pct = float(util.gpu)
 
                 mem_info = pynvml.nvmlDeviceGetMemoryInfo(self.gpu_handle)
-                gpu_vram_used_mb = float(mem_info.used / (1024 * 1024))
-                gpu_vram_total_mb = float(mem_info.total / (1024 * 1024))
+                gpu_vram_used_mb = round(float(mem_info.used / (1024 * 1024)), 1)
+                gpu_vram_total_mb = round(float(mem_info.total / (1024 * 1024)), 1)
 
                 gpu_temp_c = float(pynvml.nvmlDeviceGetTemperature(self.gpu_handle, pynvml.NVML_TEMPERATURE_GPU))
                 try:
-                    gpu_power_w = float(pynvml.nvmlDeviceGetPowerUsage(self.gpu_handle) / 1000.0)
+                    gpu_power_w = round(float(pynvml.nvmlDeviceGetPowerUsage(self.gpu_handle) / 1000.0), 1)
                 except Exception:
                     gpu_power_w = 0.0
             except Exception as e:
                 logger.error(f"Error querying NVML metrics: {e}")
-
-        # Fallback simulation if no physical NVML GPU was detected
-        if gpu_pct is None:
-            gpu_pct = round(random.uniform(75.0, 92.0), 1)
-            gpu_vram_used_mb = round(random.uniform(12000.0, 16000.0), 1)
-            gpu_vram_total_mb = 24576.0 # 24GB RTX 4090 simulation
-            gpu_temp_c = round(random.uniform(68.0, 74.0), 1)
-            gpu_power_w = round(random.uniform(240.0, 290.0), 1)
 
         return {
             "timestamp": time.time(),
@@ -113,6 +110,8 @@ class SystemCollector:
             "ram_used_bytes": virtual_mem.used,
             "ram_total_bytes": virtual_mem.total,
             "ram_utilization_pct": virtual_mem.percent,
+            "gpu_available": gpu_available,
+            "gpu_name": gpu_name,
             "gpu_utilization_pct": gpu_pct,
             "gpu_memory_used_mb": gpu_vram_used_mb,
             "gpu_memory_total_mb": gpu_vram_total_mb,

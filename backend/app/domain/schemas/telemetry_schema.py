@@ -43,8 +43,8 @@ class TelemetryData(BaseModel):
     disk_read_bytes_sec: Optional[float] = None
     disk_write_bytes_sec: Optional[float] = None
     disk_free_space_bytes: int
-    gpu_state: Optional[str] = "Active"
-    gpu_name: Optional[str] = "NVIDIA GeForce RTX 4090"
+    gpu_state: Optional[str] = "Idle"
+    gpu_name: Optional[str] = None
 
 class TelemetryResponse(TelemetryData):
     id: int

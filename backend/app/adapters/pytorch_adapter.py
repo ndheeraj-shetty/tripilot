@@ -33,6 +33,8 @@ class PyTorchAdapter(BaseFrameworkAdapter):
     def __init__(self):
         self._last_epoch: int = 0
         self._total_epochs: Optional[int] = None
+        self._last_batch: int = 0
+        self._total_batches: Optional[int] = None
 
     # Enhanced Regex Patterns for PyTorch logs
     EPOCH_PAIR_PATTERN = re.compile(r'(?:epoch|ep)[:\s]*\[?(\d+)\s*/\s*(\d+)\]?', re.IGNORECASE)
@@ -75,9 +77,15 @@ class PyTorchAdapter(BaseFrameworkAdapter):
         if epoch is not None:
             self._last_epoch = int(epoch)
         epoch_val = int(epoch) if epoch is not None else self._last_epoch
-        total_epochs = data.get("total_epochs")
+        total_epochs = data.get("total_epochs", data.get("epochs"))
         if total_epochs is not None:
             self._total_epochs = int(total_epochs)
+        cur_batch = data.get("current_batch", data.get("batch", data.get("step", 0)))
+        if cur_batch is not None:
+            self._last_batch = int(cur_batch)
+        tot_batches = data.get("total_batches", data.get("total_steps", data.get("num_batches")))
+        if tot_batches is not None:
+            self._total_batches = int(tot_batches)
 
         train_loss = _clean_float(data.get("train_loss", data.get("loss")))
         val_loss = _clean_float(data.get("val_loss", data.get("validation_loss")))
@@ -131,8 +139,8 @@ class PyTorchAdapter(BaseFrameworkAdapter):
             extra_metrics=extra or None,
             learning_rate=_clean_float(data.get("learning_rate", data.get("lr"))),
             total_epochs=self._total_epochs,
-            current_batch=data.get("current_batch"),
-            total_batches=data.get("total_batches"),
+            current_batch=self._last_batch,
+            total_batches=self._total_batches,
             progress_pct=_clean_float(data.get("progress_pct")),
             eta_sec=_clean_float(data.get("eta_sec")),
             elapsed_sec=_clean_float(data.get("elapsed_sec")),
@@ -194,8 +202,12 @@ class PyTorchAdapter(BaseFrameworkAdapter):
             self._total_epochs = int(epoch_pair.group(2))
         total_epochs = self._total_epochs
 
-        current_batch = int(step_match.group(1)) if step_match else 0
-        total_batches = int(step_pair.group(2)) if step_pair else None
+        if step_match:
+            self._last_batch = int(step_match.group(1))
+        if step_pair:
+            self._total_batches = int(step_pair.group(2))
+        current_batch = int(step_match.group(1)) if step_match else self._last_batch
+        total_batches = self._total_batches
 
         loss = safe_float(loss_match)
         val_loss = safe_float(val_loss_match)

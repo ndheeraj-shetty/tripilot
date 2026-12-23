@@ -97,33 +97,6 @@ export const TrainingControlPanel: React.FC<TrainingControlPanelProps> = ({
           </button>
         )}
 
-        {isRunning && (
-          <button
-            onClick={onPause}
-            className="px-3.5 py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
-          >
-            <PauseIcon className="w-4 h-4" /> Pause
-          </button>
-        )}
-
-        {isPaused && (
-          <button
-            onClick={onResume}
-            className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
-          >
-            <PlayIcon className="w-4 h-4" /> Resume
-          </button>
-        )}
-
-        {isActive && (
-          <button
-            onClick={onStop}
-            className="px-3.5 py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
-          >
-            <StopIcon className="w-4 h-4" /> Graceful Stop
-          </button>
-        )}
-
         {isActive && (
           <button
             onClick={onKill}

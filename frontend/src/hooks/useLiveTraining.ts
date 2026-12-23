@@ -1,15 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
 import { trainingApi, StartTrainingPayload } from '../services/trainingApi';
+import { settingsApi } from '../services/settingsApi';
 
 export interface TelemetryState {
   cpu_utilization_pct: number;
   ram_used_bytes: number;
   ram_total_bytes: number;
-  gpu_utilization_pct: number;
-  gpu_memory_used_mb: number;
-  gpu_memory_total_mb: number;
-  gpu_temperature_c: number;
-  gpu_power_draw_watts: number;
+  gpu_available?: boolean;
+  gpu_utilization_pct: number | null;
+  gpu_memory_used_mb: number | null;
+  gpu_memory_total_mb: number | null;
+  gpu_temperature_c: number | null;
+  gpu_power_draw_watts: number | null;
   disk_free_space_bytes: number;
   network_sent_bytes_sec?: number;
   network_recv_bytes_sec?: number;
@@ -68,6 +70,9 @@ export function mergeEpochMetric(prev: MetricState[], incoming: MetricState): Me
         : undefined,
     learning_rate: incoming.learning_rate ?? existing.learning_rate,
     total_epochs: incoming.total_epochs ?? existing.total_epochs,
+    current_batch: incoming.current_batch ?? existing.current_batch,
+    total_batches: incoming.total_batches ?? existing.total_batches,
+    progress_pct: incoming.progress_pct ?? existing.progress_pct,
     timestamp: incoming.timestamp ?? existing.timestamp,
   };
   const next = [...prev];
@@ -94,19 +99,32 @@ export const useLiveTraining = (initialSessionId?: string) => {
   // Extended Progress & Timeline State
   const [gpuState, setGpuState] = useState<'Active' | 'Idle' | 'Released'>('Idle');
   const [currentEpoch, setCurrentEpoch] = useState<number>(0);
-  const [totalEpochs, setTotalEpochs] = useState<number>(20);
+  const [totalEpochs, setTotalEpochs] = useState<number>(0);
   const [currentBatch, setCurrentBatch] = useState<number>(0);
-  const [totalBatches, setTotalBatches] = useState<number>(100);
+  const [totalBatches, setTotalBatches] = useState<number>(0);
   const [progressPct, setProgressPct] = useState<number>(0);
   const [etaSec, setEtaSec] = useState<number>(0);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [stage, setStage] = useState<string>('IDLE');
+  const sessionStartMsRef = useRef<number | null>(null);
 
   // Extended Cost & Auto-Shutdown State
-  const [gpuReleasesCount, setGpuReleasesCount] = useState<number>(1);
+  const [gpuReleasesCount, setGpuReleasesCount] = useState<number>(0);
   const [autoShutdownSec, setAutoShutdownSec] = useState<number | null>(null);
   const [autoShutdownEnabled, setAutoShutdownEnabled] = useState<boolean>(true);
   const [isShutdownInitiating, setIsShutdownInitiating] = useState<boolean>(false);
+  const [electricityRate, setElectricityRate] = useState<number>(0.15);
+  const [cloudGpuRate, setCloudGpuRate] = useState<number>(2.50);
+
+  useEffect(() => {
+    settingsApi
+      .getSettings()
+      .then((s) => {
+        if (s?.electricity_rate_per_kwh !== undefined) setElectricityRate(Number(s.electricity_rate_per_kwh));
+        if (s?.cloud_gpu_rate_per_hr !== undefined) setCloudGpuRate(Number(s.cloud_gpu_rate_per_hr));
+      })
+      .catch(() => {});
+  }, []);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<any>(null);
@@ -117,21 +135,9 @@ export const useLiveTraining = (initialSessionId?: string) => {
     const fetchSystem = async () => {
       try {
         const telem = await trainingApi.getSystemMetrics();
-        setTelemetry(telem);
+        setTelemetry({ ...telem, gpu_state: gpuState });
       } catch (err) {
-        setTelemetry({
-          cpu_utilization_pct: 42,
-          ram_used_bytes: 16400000000,
-          ram_total_bytes: 32000000000,
-          gpu_utilization_pct: 88,
-          gpu_memory_used_mb: 14200,
-          gpu_memory_total_mb: 24576,
-          gpu_temperature_c: 72,
-          gpu_power_draw_watts: 280,
-          disk_free_space_bytes: 250000000000,
-          gpu_state: gpuState,
-          gpu_name: 'NVIDIA GeForce RTX 4090'
-        });
+        console.error('Failed to fetch system telemetry:', err);
       }
     };
 
@@ -139,6 +145,24 @@ export const useLiveTraining = (initialSessionId?: string) => {
     timer = setInterval(fetchSystem, 1000);
     return () => clearInterval(timer);
   }, [gpuState]);
+
+  // Live elapsed timer while a session is RUNNING
+  useEffect(() => {
+    if (status !== 'RUNNING') return;
+    if (!sessionStartMsRef.current) {
+      sessionStartMsRef.current = Date.now() - elapsedSec * 1000;
+    }
+    const timer = setInterval(() => {
+      if (sessionStartMsRef.current) {
+        const elapsed = Math.max(0, Math.floor((Date.now() - sessionStartMsRef.current) / 1000));
+        setElapsedSec(elapsed);
+        if (progressPct > 0 && progressPct < 100) {
+          setEtaSec(Math.max(0, Math.round((elapsed / progressPct) * (100 - progressPct))));
+        }
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [status, progressPct]);
 
   // Load historical metrics when activeSessionId changes or on page reload
   useEffect(() => {
@@ -185,18 +209,48 @@ export const useLiveTraining = (initialSessionId?: string) => {
         if (aggregated.length > 0) {
           const last = aggregated[aggregated.length - 1];
           setCurrentEpoch(last.epoch || 0);
-        }
-        if (res?.session?.status) {
-          setStatus(res.session.status);
-          if (res.session.status === 'COMPLETED' || res.session.status === 'FAILED' || res.session.status === 'CANCELLED') {
-            setGpuState('Released');
-          } else if (res.session.status === 'RUNNING') {
-            setGpuState('Active');
+          if (last.total_epochs) setTotalEpochs(last.total_epochs);
+          if (last.current_batch) setCurrentBatch(last.current_batch);
+          if (last.total_batches) setTotalBatches(last.total_batches);
+          if (last.progress_pct !== undefined && last.progress_pct !== null) {
+            setProgressPct(last.progress_pct);
+          } else if (last.total_epochs && last.epoch) {
+            setProgressPct(Math.min(100, Math.round((last.epoch / last.total_epochs) * 100)));
           }
         }
-        if (res?.session?.framework) {
-          setSessionFramework(res.session.framework);
+        if (res?.session) {
+          if (res.session.pid !== undefined) setPid(res.session.pid);
+          if (res.session.start_time) {
+            const startMs = new Date(res.session.start_time).getTime();
+            sessionStartMsRef.current = startMs;
+            const endMs = res.session.end_time ? new Date(res.session.end_time).getTime() : Date.now();
+            setElapsedSec(Math.max(0, Math.floor((endMs - startMs) / 1000)));
+          }
+          if (res.session.status) {
+            setStatus(res.session.status);
+            if (res.session.status === 'COMPLETED') {
+              setProgressPct(100);
+              setEtaSec(0);
+              setGpuState('Released');
+            } else if (res.session.status === 'FAILED' || res.session.status === 'CANCELLED') {
+              setEtaSec(0);
+              setGpuState('Released');
+            } else if (res.session.status === 'RUNNING') {
+              setGpuState('Active');
+            }
+          }
+          if (res.session.framework) {
+            setSessionFramework(res.session.framework);
+          }
         }
+        trainingApi
+          .getLogs(activeSessionId, 300)
+          .then((logRes) => {
+            if (!cancelled && Array.isArray(logRes?.logs)) {
+              setLogs(logRes.logs);
+            }
+          })
+          .catch(() => {});
       })
       .catch((err) => {
         if (!cancelled) {
@@ -294,13 +348,26 @@ export const useLiveTraining = (initialSessionId?: string) => {
           } else if (data.type === 'METRIC_UPDATE' && data.metric) {
             const m: MetricState = data.metric;
             setMetrics((prev) => mergeEpochMetric(prev, m));
-            if (m.epoch) setCurrentEpoch(m.epoch);
-            if (m.total_epochs) setTotalEpochs(m.total_epochs);
-            if (m.current_batch) setCurrentBatch(m.current_batch);
-            if (m.total_batches) setTotalBatches(m.total_batches);
-            if (m.progress_pct !== undefined) setProgressPct(m.progress_pct);
-            if (m.eta_sec !== undefined) setEtaSec(m.eta_sec);
-            if (m.elapsed_sec !== undefined) setElapsedSec(m.elapsed_sec);
+            if (m.epoch !== undefined && m.epoch !== null && m.epoch > 0) {
+              setCurrentEpoch((prev) => Math.max(prev, m.epoch));
+            }
+            if (m.total_epochs !== undefined && m.total_epochs !== null && m.total_epochs > 0) {
+              setTotalEpochs(m.total_epochs);
+            }
+            if (m.current_batch !== undefined && m.current_batch !== null) {
+              setCurrentBatch(m.current_batch);
+            } else if (m.step !== undefined && m.step !== null) {
+              setCurrentBatch(m.step);
+            }
+            if (m.total_batches !== undefined && m.total_batches !== null) setTotalBatches(m.total_batches);
+            if (m.progress_pct !== undefined && m.progress_pct !== null) {
+              setProgressPct(m.progress_pct);
+            } else if (m.epoch && (m.total_epochs || totalEpochs)) {
+              const tot = m.total_epochs || totalEpochs;
+              if (tot > 0) setProgressPct(Math.min(100, Math.round((m.epoch / tot) * 100)));
+            }
+            if (m.eta_sec !== undefined && m.eta_sec !== null) setEtaSec(m.eta_sec);
+            if (m.elapsed_sec !== undefined && m.elapsed_sec !== null) setElapsedSec(m.elapsed_sec);
             if (m.stage) setStage(m.stage);
           } else if (data.type === 'CONSOLE_LOG' && data.line) {
             setLogs((prev) => [...prev, data.line]);
@@ -358,7 +425,13 @@ export const useLiveTraining = (initialSessionId?: string) => {
     setMetrics([]);
     setLogs([]);
     setCurrentEpoch(0);
+    setTotalEpochs(0);
+    setCurrentBatch(0);
+    setTotalBatches(0);
     setProgressPct(0);
+    setEtaSec(0);
+    setElapsedSec(0);
+    sessionStartMsRef.current = Date.now();
     setGpuState('Active');
     setStage('INITIALIZING');
     try {
@@ -469,12 +542,14 @@ export const useLiveTraining = (initialSessionId?: string) => {
     }
   };
 
-  // Cost calculations ($2.50 / hour base GPU rate)
+  // Real energy & cost calculations from GPU power draw and configured rates
   const durationHours = elapsedSec / 3600;
-  const currentSessionCost = parseFloat((durationHours * 2.50).toFixed(2));
-  const estimatedUnoptimizedCost = parseFloat(((durationHours + 0.75) * 2.50).toFixed(2));
-  const moneySaved = parseFloat(Math.max(0, estimatedUnoptimizedCost - currentSessionCost).toFixed(2));
-  const gpuHoursSaved = parseFloat(Math.max(0.2, (0.75 * (gpuReleasesCount || 1))).toFixed(1));
+  const gpuWatts = telemetry?.gpu_power_draw_watts || 0;
+  const energyKwh = (gpuWatts / 1000) * durationHours;
+  const currentSessionCost = parseFloat((energyKwh * electricityRate).toFixed(4));
+  const estimatedUnoptimizedCost = parseFloat((durationHours * cloudGpuRate).toFixed(4));
+  const moneySaved = parseFloat(Math.max(0, estimatedUnoptimizedCost - currentSessionCost).toFixed(4));
+  const gpuHoursSaved = parseFloat((gpuReleasesCount > 0 ? durationHours : 0).toFixed(2));
 
   return {
     status,
@@ -503,6 +578,8 @@ export const useLiveTraining = (initialSessionId?: string) => {
     moneySaved,
     gpuHoursSaved,
     gpuReleasesCount,
+    electricityRate,
+    cloudGpuRate,
     autoShutdownSec,
     autoShutdownEnabled,
     isShutdownInitiating,
